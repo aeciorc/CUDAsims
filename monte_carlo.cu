@@ -66,30 +66,32 @@ __global__ void portfolioMonteCarlo(
     
     curandState localState = states[idx];
     
-    extern __shared__ float sharedMem[];
-    float *prices = sharedMem + threadIdx.x * nAssets;
-    float *z = prices + nAssets * blockDim.x;
+    // Use dynamic allocation for prices and z arrays
+    float prices[10];  // Support up to 10 assets
+    float z[10];
     
-    for (int i = 0; i < nAssets; i++) {
+    // Initialize prices
+    for (int i = 0; i < nAssets && i < 10; i++) {
         prices[i] = initialPrices[i];
     }
     
     float sqrtDt = sqrtf(dt);
     
     for (int step = 0; step < steps; step++) {
-        for (int i = 0; i < nAssets; i++) {
-            z[threadIdx.x * nAssets + i] = curand_normal(&localState);
+        // Generate random numbers
+        for (int i = 0; i < nAssets && i < 10; i++) {
+            z[i] = curand_normal(&localState);
         }
         
-        for (int i = 0; i < nAssets; i++) {
+        // Apply correlation and update prices
+        for (int i = 0; i < nAssets && i < 10; i++) {
             float correlatedZ = 0.0f;
             if (correlationMatrix != NULL) {
                 for (int j = 0; j <= i; j++) {
-                    correlatedZ += correlationMatrix[i * nAssets + j] * 
-                                   z[threadIdx.x * nAssets + j];
+                    correlatedZ += correlationMatrix[i * nAssets + j] * z[j];
                 }
             } else {
-                correlatedZ = z[threadIdx.x * nAssets + i];
+                correlatedZ = z[i];
             }
             
             float drift = (mus[i] - 0.5f * sigmas[i] * sigmas[i]) * dt;
@@ -97,8 +99,9 @@ __global__ void portfolioMonteCarlo(
         }
     }
     
+    // Calculate portfolio value
     float portfolioValue = 0.0f;
-    for (int i = 0; i < nAssets; i++) {
+    for (int i = 0; i < nAssets && i < 10; i++) {
         portfolioValue += weights[i] * prices[i];
     }
     
@@ -237,9 +240,7 @@ public:
         
         float dt = timeHorizon / steps;
         
-        int sharedMemSize = blockSize * nAssets * sizeof(float) * 2;
-        
-        portfolioMonteCarlo<<<gridSize, blockSize, sharedMemSize>>>(
+        portfolioMonteCarlo<<<gridSize, blockSize>>>(
             d_states, d_results, d_initialPrices, d_weights, d_mus, d_sigmas, 
             d_correlation, dt, steps, nAssets, nPaths
         );
